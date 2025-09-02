@@ -1,0 +1,80 @@
+name: Init Python Project
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/init.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  init:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install pandas==2.2.* jsonschema==4.*
+
+      - name: Seed schema
+        run: |
+          mkdir -p schema
+          printf '%s\n' '{ "metadata": {"version":"1.0","model":"Lead Fit & Pain Scoring (100 pts)","weights":{"fit":50,"pain_solution":30,"timing_intent":20}} }' > schema/schema.json
+
+      - name: Seed data
+        run: |
+          mkdir -p data
+          printf '%s\n' 'account_name,industry,company_size,region_state,tech_stack,persona_role,decision_power,pain_category,pain_stage,pain_impact,pod_strength,timeline_days,signals' > data/leads.csv
+          printf '%s\n' 'Conta Exemplo,software,mid,SP,python,Head of Ops,decision_maker,process,eval,high,strong,60,high' >> data/leads.csv
+
+      - name: Create app.py
+        run: |
+          if [ ! -f "app.py" ]; then
+            cat > app.py <<'PYCODE'
+import pandas as pd
+
+def map_persona(v): return 15 if v=='decision_maker' else 8 if v=='influencer' else 3 if v=='user_only' else 0
+def map_pain(v): return 10 if v=='critical' else 5 if v=='moderate' else 2 if v=='low' else 0
+def map_impact(v): return 10 if v=='high' else 6 if v=='medium' else 3 if v=='low' else 0
+def map_pod(v): return 10 if v=='strong' else 6 if v=='medium' else 3 if v=='weak' else 0
+def map_timeline(d): return 10 if d<=90 else 6 if d<=180 else 2 if d>180 else 0
+def map_signals(v): return 10 if v=='high' else 6 if v=='medium' else 3 if v=='low' else 0
+
+df = pd.read_csv('data/leads.csv')
+fit = 15 + 10 + df['decision_power'].map(map_persona) + 10
+pain = df['pain_impact'].map(map_pain) + df['pain_impact'].map(map_impact) + df['pod_strength'].map(map_pod)
+timing = df['timeline_days'].fillna(0).astype(int).map(map_timeline) + df['signals'].map(map_signals)
+total = fit + pain + timing
+
+out = pd.DataFrame({
+  'account_name': df['account_name'],
+  'total_score': total,
+  'fit_score': fit,
+  'pain_solution_score': pain,
+  'timing_intent_score': timing
+})
+out.to_csv('ranking.csv', index=False)
+print('ranking.csv gerado')
+PYCODE
+          fi
+
+      - name: Commit project files
+        run: |
+          if [[ -n "$(git status --porcelain)" ]]; then
+            git config user.name "${{ github.actor }}"
+            git config user.email "${{ github.actor }}@users.noreply.github.com"
+            git add .
+            git commit -m "chore: initialize Python scoring app"
+            git push
+          fi
